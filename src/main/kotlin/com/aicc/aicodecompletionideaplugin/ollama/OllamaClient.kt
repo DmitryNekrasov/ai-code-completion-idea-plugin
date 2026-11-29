@@ -165,7 +165,8 @@ class OllamaClient internal constructor(
     }
 
     private companion object {
-        val CONNECT_TIMEOUT = 1.seconds
+        /** A refused connection fails at once, so this only bounds a host that doesn't answer, like a remote one. */
+        val CONNECT_TIMEOUT = 5.seconds
     }
 }
 

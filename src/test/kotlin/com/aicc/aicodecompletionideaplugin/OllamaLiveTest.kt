@@ -81,8 +81,8 @@ class OllamaLiveTest : BasePlatformTestCase() {
         }
 
         assertEquals(ServerStatus.Unreachable(SILENT_URL), failure)
-        // The client waits a second for a connection, and the model parameters come from another request.
-        assertTrue("took $elapsed", elapsed < 1.5.seconds)
+        // The client waits 5 seconds for a connection, and the model parameters come from another request.
+        assertTrue("took $elapsed", elapsed < 7.5.seconds)
     }
 
     private companion object {
