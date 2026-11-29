@@ -17,14 +17,14 @@ internal fun showStatisticsDialog(project: Project?) {
     val statistics = AICCStatistics.getInstance()
     val message = AICCBundle.message(
         "statistics.dialog.message",
-        statistics.completedRequests,
-        // A string, so that MessageFormat doesn't group the digits.
+        // Strings, so that MessageFormat doesn't group the digits.
+        statistics.completedRequests.toString(),
         statistics.averageResponseTime.inWholeMilliseconds.toString(),
-        statistics.shownSuggestions,
-        statistics.acceptedSuggestions,
-        statistics.acceptanceRate,
-        statistics.cacheHits,
-        statistics.cacheMisses,
+        statistics.shownSuggestions.toString(),
+        statistics.acceptedSuggestions.toString(),
+        statistics.acceptanceRate.toString(),
+        statistics.cacheHits.toString(),
+        statistics.cacheMisses.toString(),
     )
     Messages.showInfoMessage(project, message, AICCBundle.message("statistics.dialog.title"))
 }

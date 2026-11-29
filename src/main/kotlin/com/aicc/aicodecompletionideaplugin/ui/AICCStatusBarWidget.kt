@@ -38,8 +38,9 @@ class AICCStatusBarWidget(private val project: Project) : StatusBarWidget, Statu
             AICCServerStatus.getInstance().status.description,
             escapeXmlEntities(endpoint.serverUrl),
             escapeXmlEntities(endpoint.model),
-            statistics.cacheHits,
-            statistics.cacheMisses,
+            // Strings, so that MessageFormat doesn't group the digits.
+            statistics.cacheHits.toString(),
+            statistics.cacheMisses.toString(),
         )
     }
 

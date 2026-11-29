@@ -44,6 +44,14 @@ class AICCStatusBarWidgetTest : BasePlatformTestCase() {
         assertTrue(tooltip, tooltip.contains("Cache hits: 1, misses: 2"))
     }
 
+    fun testTooltipShowsLargeCountersWithoutGrouping() {
+        repeat(1234) { statistics.onCacheHit() }
+
+        val tooltip = AICCStatusBarWidget(project).getTooltipText()
+
+        assertTrue(tooltip, tooltip.contains("Cache hits: 1234, misses: 0"))
+    }
+
     fun testKeepsTheIdUnderWhichTheStatusBarStoresWhetherTheWidgetIsShown() {
         assertEquals("AICCStatusBarWidgetFactory", AICCStatusBarWidgetFactory().id)
         assertEquals("AICCStatusBarWidgetFactory", AICCStatusBarWidget(project).ID())
