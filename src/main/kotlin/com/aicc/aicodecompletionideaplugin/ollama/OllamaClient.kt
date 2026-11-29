@@ -103,12 +103,18 @@ class OllamaClient internal constructor(
                 .also { lastAnswers[endpoint] = TimeSource.Monotonic.markNow() }
         } catch (e: IOException) {
             LOG.debug("Generation with ${endpoint.model} at ${endpoint.serverUrl} failed", e)
-            throw BackendException(e.toFailure(endpoint), e)
+            val failure = e.toFailure(endpoint)
+            if (failure == ServerStatus.Timeout) lastAnswers.remove(endpoint)
+            throw BackendException(failure, e)
         } catch (e: IllegalArgumentException) {
             // The JDK client checks the port of the URL only when it sends the request.
             throw BackendException(ServerStatus.InvalidUrl(endpoint.serverUrl), e)
         }
-    } ?: throw BackendException(ServerStatus.Timeout)
+    } ?: run {
+        // Ollama may have unloaded the model since its last answer, so the next warm-up loads it again.
+        lastAnswers.remove(endpoint)
+        throw BackendException(ServerStatus.Timeout)
+    }
 
     private fun stream(request: HttpRequest, endpoint: ModelEndpoint, isEnough: (CharSequence) -> Boolean): Generation {
         val response = sendForStream(request)

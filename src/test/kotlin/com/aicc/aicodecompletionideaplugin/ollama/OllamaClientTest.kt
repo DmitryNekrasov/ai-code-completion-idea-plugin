@@ -228,6 +228,26 @@ class OllamaClientTest {
     }
 
     @Test
+    fun `warming up loads the model again after a timeout`() = runBlocking {
+        var generations = 0
+        server.handleBodies("/api/generate") { exchange, body ->
+            when {
+                "prompt" !in body -> exchange.respond(200, chunk("", done = true, doneReason = "load"))
+                generations++ == 0 -> exchange.streamLines(chunk(" a + b", done = true, doneReason = "stop"))
+                else -> Thread.sleep(2_000)
+            }
+        }
+        val client = client(responseTimeout = 300.milliseconds)
+        client.generate()
+        assertEquals(ServerStatus.Timeout, failureOf(client))
+
+        client.warmUp(endpoint)
+        Thread.sleep(300)
+
+        assertEquals(listOf("""{"model":"codellama:7b-code"}"""), server.bodiesOf("/api/generate").filter { "prompt" !in it })
+    }
+
+    @Test
     fun `reports a model without fill-in-the-middle support`() = runBlocking {
         server.handle("/api/generate") {
             it.respond(400, """{"error":"registry.ollama.ai/library/llama3:latest does not support insert"}""")
