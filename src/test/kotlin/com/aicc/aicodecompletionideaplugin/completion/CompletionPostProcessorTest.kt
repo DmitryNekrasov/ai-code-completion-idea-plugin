@@ -145,6 +145,14 @@ class CompletionPostProcessorTest {
     }
 
     @Test
+    fun `quote that nothing on the line closes does not hide brackets`() {
+        val afterCharLiteral = CompletionContext(prefix = "    if (c == '\"') foo(", suffix = ")\n")
+
+        assertEquals("bar()", process("bar()", afterCharLiteral))
+        assertEquals("bar", process("bar)", afterCharLiteral))
+    }
+
+    @Test
     fun `apostrophes do not hide brackets`() {
         val rustCall = CompletionContext(prefix = "    let n: &'static str = f(", suffix = ");\n")
         val rustBound = CompletionContext(prefix = "    let f: Box<dyn Fn() + 'static> = Box::new(", suffix = ");\n")

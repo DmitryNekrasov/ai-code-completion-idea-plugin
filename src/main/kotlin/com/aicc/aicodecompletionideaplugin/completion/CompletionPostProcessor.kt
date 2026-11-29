@@ -56,7 +56,7 @@ object CompletionPostProcessor {
         val line = text.substringBefore('\n')
         val trimmed = line.trimEnd(' ', '\t')
         val rest = context.restOfLine.trim()
-        val pairs = closedPairs(context.prefix.substringAfterLast('\n'), trimmed)
+        val pairs = closedPairs(context.prefix.substringAfterLast('\n'), trimmed, context.restOfLine)
         val repeated = (minOf(trimmed.length, rest.length) downTo 1).firstOrNull { length ->
             val start = trimmed.length - length
             rest.startsWith(trimmed.substring(start)) &&
@@ -73,9 +73,19 @@ object CompletionPostProcessor {
      * a literal the caret is in is known. Brackets in double-quoted literals don't count. `<` counts only when a `>`
      * closes it, as in `List<Int>`: on its own it is a comparison.
      */
-    private fun closedPairs(lineBeforeCaret: String, line: String): Map<Int, Int> {
+    private fun closedPairs(lineBeforeCaret: String, line: String, restOfLine: String): Map<Int, Int> {
         val text = lineBeforeCaret + line
-        val offset = lineBeforeCaret.length
+        val ignoredQuotes = mutableSetOf<Int>()
+        while (true) {
+            val (pairs, openQuote) = scanPairs(text, lineBeforeCaret.length, ignoredQuotes)
+            // A quote that nothing on the line closes, like the one in `'"'`, opens no literal.
+            if (openQuote == null || '"' in restOfLine) return pairs
+            ignoredQuotes += openQuote
+        }
+    }
+
+    /** The pairs of [closedPairs], and the start of a literal that is still open at the end of [text], if any. */
+    private fun scanPairs(text: String, offset: Int, ignoredQuotes: Set<Int>): Pair<Map<Int, Int>, Int?> {
         val pairs = mutableMapOf<Int, Int>()
         val opened = ArrayDeque<Int>()
         fun innermost() = opened.lastOrNull()?.let { text[it] }
@@ -83,13 +93,13 @@ object CompletionPostProcessor {
             val opener = opened.removeLast()
             if (opener >= offset) pairs[index - offset] = opener - offset
         }
-        var inLiteral = false
+        var literalStart: Int? = null
         var i = 0
         while (i < text.length) {
             val c = text[i]
             when {
-                inLiteral -> if (c == '\\') i++ else if (c == '"') inLiteral = false
-                c == '"' -> inLiteral = true
+                literalStart != null -> if (c == '\\') i++ else if (c == '"') literalStart = null
+                c == '"' && i !in ignoredQuotes -> literalStart = i
                 c in BRACKETS.values || c == '<' -> opened.addLast(i)
                 // Not the end of `->` or `=>`.
                 c == '>' -> if (innermost() == '<' && text[i - 1] != '-' && text[i - 1] != '=') close(i)
@@ -100,7 +110,7 @@ object CompletionPostProcessor {
             }
             i++
         }
-        return pairs
+        return pairs to literalStart
     }
 
     private fun isSpace(c: Char) = c == ' ' || c == '\t'
