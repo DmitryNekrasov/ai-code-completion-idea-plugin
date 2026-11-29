@@ -15,7 +15,9 @@ data class CompletionContext(val prefix: String, val suffix: String) {
         /**
          * Ollama's default context is 4096 tokens. When the prompt and the generated tokens don't fit, Ollama cuts the
          * prompt from its start, so its prompt cache misses on every keystroke. Ordinary code reaches the character
-         * limits above first, and these budgets cut dense text, such as a table of numbers or prose outside ASCII.
+         * limits above first, and these budgets cut dense text, such as a table of numbers or prose outside ASCII. The
+         * last [PREFIX_STEP] characters before the caret are never cut, even when they take up to 3072 tokens, because
+         * then the start would move on every keystroke. With the suffix and the generated tokens they still fit.
          */
         private const val PREFIX_TOKENS = 2048
         private const val SUFFIX_TOKENS = 256
@@ -29,22 +31,22 @@ data class CompletionContext(val prefix: String, val suffix: String) {
          * evaluating all of it again on every keystroke.
          */
         fun around(text: CharSequence, caretOffset: Int): CompletionContext? {
-            val prefix = text.substring(prefixStart(text, caretOffset), caretOffset)
+            val prefix = text.substring(text.wholeCharAt(prefixStart(text, caretOffset)), caretOffset)
             if (prefix.isBlank()) return null
-            return CompletionContext(prefix, text.substring(caretOffset, suffixEnd(text, caretOffset)))
+            val suffix = text.substring(caretOffset, text.wholeCharAt(suffixEnd(text, caretOffset)))
+            return CompletionContext(prefix, suffix)
         }
 
         /**
-         * The first of the possible starts that keeps the prefix within [PREFIX_TOKENS]. The possible starts are the
-         * anchors every [PREFIX_STEP] characters from about [PREFIX_LENGTH] before the caret, each preceded by the start
-         * of its line.
+         * The first of the possible starts that keeps the prefix within [PREFIX_TOKENS], or the last one when none
+         * does. The possible starts are the anchors every [PREFIX_STEP] characters from about [PREFIX_LENGTH] before
+         * the caret, each preceded by the start of its line.
          */
         private fun prefixStart(text: CharSequence, caretOffset: Int): Int {
             var anchor = (caretOffset - PREFIX_LENGTH).coerceAtLeast(0) / PREFIX_STEP * PREFIX_STEP
             while (true) {
                 val lineStart = lineStartNear(text, anchor)
                 if (fitsInto(PREFIX_TOKENS, text, lineStart, caretOffset)) return lineStart
-                // Fewer than PREFIX_STEP characters are always within the budget.
                 if (anchor + PREFIX_STEP > caretOffset) return anchor
                 if (lineStart < anchor && fitsInto(PREFIX_TOKENS, text, anchor, caretOffset)) return anchor
                 anchor += PREFIX_STEP
@@ -88,6 +90,12 @@ data class CompletionContext(val prefix: String, val suffix: String) {
             return end
         }
     }
+}
+
+/** Moves [index] past the second half of a surrogate pair, so that a cut never sends half of a character. */
+private fun CharSequence.wholeCharAt(index: Int): Int {
+    val splitsPair = index in 1 until length && this[index].isLowSurrogate() && this[index - 1].isHighSurrogate()
+    return if (splitsPair) index + 1 else index
 }
 
 /**

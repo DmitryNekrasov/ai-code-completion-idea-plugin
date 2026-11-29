@@ -141,6 +141,18 @@ class CompletionContextTest {
     }
 
     @Test
+    fun `context never cuts a character outside the BMP in half`() {
+        // The emoji start at odd offsets, so the anchors, which are multiples of 1024, fall inside them.
+        val text = "\n" + "\uD83D\uDE80".repeat(3000)
+
+        for (caretOffset in 1..text.length step 2) {
+            val context = CompletionContext.around(text, caretOffset) ?: continue
+            assertFalse(context.prefix.first().isLowSurrogate(), "prefix at $caretOffset")
+            assertFalse(context.suffix.lastOrNull()?.isHighSurrogate() == true, "suffix at $caretOffset")
+        }
+    }
+
+    @Test
     fun `suffix ends at a line break about 600 characters after the caret`() {
         val text = "val a = \n" + "    println(message.trim())\n".repeat(40)
 
