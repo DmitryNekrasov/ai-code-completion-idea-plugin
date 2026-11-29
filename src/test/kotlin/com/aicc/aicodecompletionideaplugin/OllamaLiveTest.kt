@@ -54,6 +54,29 @@ class OllamaLiveTest : BasePlatformTestCase() {
         }
     }
 
+    fun testSuggestsTheLoopConditionAfterASpace() {
+        val text = """
+            |public class Main {
+            |    public static void main(String[] args) {
+            |        System.out.println(MathMisc.twoSum(10, 20));
+            |
+            |        for (int i = 0; i <<caret>)
+            |    }
+            |}
+            |""".trimMargin()
+
+        myFixture.testInlineCompletion(DEADLINE) {
+            init(PlainTextFileType.INSTANCE, text)
+
+            typeChar(' ')
+            delay()
+
+            // Without the suffix first and the space left out of the prompt, codellama suggested `.out.println(...)`.
+            val suggestion = assertContextExists().textToInsert()
+            assertTrue("suggested '$suggestion'", "i++" in suggestion && ')' !in suggestion && !suggestion.startsWith(" "))
+        }
+    }
+
     fun testCancelledGenerationDoesNotDelayTheNextOne() = runBlocking {
         val client = service<OllamaClient>()
         val endpoint = AICCSettings.getInstance().endpoint

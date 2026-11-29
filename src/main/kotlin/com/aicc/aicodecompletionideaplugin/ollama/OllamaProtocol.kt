@@ -27,6 +27,18 @@ internal data class GenerateChunk(
 /** A response that doesn't look like one from Ollama. */
 internal class UnexpectedResponseException(message: String, cause: Throwable? = null) : IOException(message, cause)
 
+/** What a request needs to know about the model, from `/api/show`. */
+internal data class ModelInfo(
+    /** Request stops replace the model's own ones, so the request has to repeat these. */
+    val stops: List<String>,
+    /** Whether the model fills in the middle with the `<PRE>`, `<SUF>` and `<MID>` tokens of codellama. */
+    val codeLlamaInfill: Boolean,
+) {
+    companion object {
+        val UNKNOWN = ModelInfo(stops = emptyList(), codeLlamaInfill = false)
+    }
+}
+
 /** Request and response bodies of the Ollama `/api/generate` and `/api/show` endpoints. */
 internal object OllamaProtocol {
     private const val TEMPERATURE = 0.2
@@ -41,16 +53,21 @@ internal object OllamaProtocol {
     private const val END_OF_TEXT = " <EOT>"
     private val COMMON_STOPS = listOf("<EOT>", "\n\n")
     private val STOP_PARAMETER = Regex("""stop\s+(.+)""")
+    private val CODE_LLAMA_TOKENS = listOf("<PRE>", "<SUF>", "<MID>")
 
-    fun generateRequest(model: String, context: CompletionContext, modelStops: List<String>): String {
-        // Request stops replace the model's own ones, so the model's sentinels must be repeated here.
+    fun generateRequest(model: String, context: CompletionContext, info: ModelInfo): String {
         val lineEnd = if (context.singleLine) listOf("\n") else emptyList()
-        val stops = listOf(END_OF_TEXT) + modelStops + COMMON_STOPS + lineEnd
+        val stops = listOf(END_OF_TEXT) + info.stops + COMMON_STOPS + lineEnd
         return buildJsonObject {
             put("model", model)
-            put("prompt", context.prefix)
-            // With an empty suffix Ollama falls back to plain completion, which garbles the indentation.
-            put("suffix", context.suffix.ifEmpty { "\n" })
+            if (suffixFirst(context, info)) {
+                put("prompt", "<PRE> <SUF>${context.suffix} <MID> ${context.prefix.trimEnd(' ', '\t')}")
+                put("raw", true)
+            } else {
+                put("prompt", context.prefix)
+                // With an empty suffix Ollama falls back to plain completion, which garbles the indentation.
+                put("suffix", context.suffix.ifEmpty { "\n" })
+            }
             put("stream", true)
             putJsonObject("options") {
                 put("temperature", TEMPERATURE)
@@ -60,13 +77,41 @@ internal object OllamaProtocol {
         }.toString()
     }
 
+    /** The [generated] text from the caret on, since the prompt can end before the whitespace at the caret. */
+    fun completionAtCaret(generated: String, context: CompletionContext, info: ModelInfo): String {
+        if (!suffixFirst(context, info)) return generated
+        val whitespace = context.prefix.takeLastWhile { it == ' ' || it == '\t' }
+        return generated.removePrefix(generated.commonPrefixWith(whitespace))
+    }
+
+    /**
+     * Whether the prompt for codellama goes in the suffix-prefix-middle order, which it is trained on as well, instead
+     * of the prefix-suffix-middle order of the Ollama template. In the template order the middle starts with a new
+     * token, which suits the middle of a word, like `eSum` after `fiv`, and a blank line. But after a bracket, an
+     * operator or a space, codellama:7b-code then mostly starts a new line or even a new file, while in the other order
+     * it continues the prefix right where it ends.
+     *
+     * That prompt leaves out the spaces and tabs before the caret, and [completionAtCaret] takes them out of the
+     * completion. A llama tokenizer attaches a space to the word after it, so a prompt that ends with a space ends with
+     * a token that a word rarely follows, and the model suggests nonsense, like `.out.println(...)` after `i < `.
+     */
+    private fun suffixFirst(context: CompletionContext, info: ModelInfo): Boolean {
+        val lineBeforeCaret = context.prefix.substringAfterLast('\n')
+        if (!info.codeLlamaInfill || lineBeforeCaret.isBlank()) return false
+        val last = lineBeforeCaret.last()
+        return !last.isLetterOrDigit() && last != '_'
+    }
+
     /** The body of `/api/show`, and of `/api/generate` without a prompt, which only loads the model. */
     fun modelRequest(model: String): String = buildJsonObject { put("model", model) }.toString()
 
-    /** Reads the `stop` lines of the `parameters` text, for example `stop    "<|endoftext|>"`. */
-    fun parseStops(showResponse: String): List<String> {
-        val parameters = parseObject(showResponse).string("parameters") ?: return emptyList()
-        return parameters.lines().mapNotNull { STOP_PARAMETER.matchEntire(it.trim())?.groupValues?.get(1) }.map(::unquote)
+    /** Reads the `stop` lines of the `parameters` text, like `stop    "<|endoftext|>"`, and the `template`. */
+    fun parseModel(showResponse: String): ModelInfo {
+        val json = parseObject(showResponse)
+        val parameters = json.string("parameters").orEmpty()
+        val stops = parameters.lines().mapNotNull { STOP_PARAMETER.matchEntire(it.trim())?.groupValues?.get(1) }
+        val template = json.string("template").orEmpty()
+        return ModelInfo(stops.map(::unquote), codeLlamaInfill = CODE_LLAMA_TOKENS.all { it in template })
     }
 
     fun parseChunk(line: String): GenerateChunk {

@@ -62,7 +62,7 @@ class OllamaClient internal constructor(
      * Only successful lookups are cached, and only for a while, so a server that was down at the first request, or a
      * model that was pulled again, is asked again.
      */
-    private val modelStops = ConcurrentHashMap<ModelEndpoint, Pair<List<String>, TimeMark>>()
+    private val models = ConcurrentHashMap<ModelEndpoint, Pair<ModelInfo, TimeMark>>()
 
     /** When each model last answered, to guess whether Ollama still keeps it loaded. */
     private val lastAnswers = ConcurrentHashMap<ModelEndpoint, TimeMark>()
@@ -98,9 +98,11 @@ class OllamaClient internal constructor(
         isEnough: (CharSequence) -> Boolean,
     ): Generation = withTimeoutOrNull(generationTimeout) {
         try {
-            val body = OllamaProtocol.generateRequest(endpoint.model, context, modelStops(endpoint))
-            interruptible { stream(post(endpoint, "/api/generate", body), endpoint, isEnough) }
-                .also { lastAnswers[endpoint] = TimeSource.Monotonic.markNow() }
+            val info = modelInfo(endpoint)
+            val body = OllamaProtocol.generateRequest(endpoint.model, context, info)
+            val generation = interruptible { stream(post(endpoint, "/api/generate", body), endpoint, isEnough) }
+            lastAnswers[endpoint] = TimeSource.Monotonic.markNow()
+            generation.copy(text = OllamaProtocol.completionAtCaret(generation.text, context, info))
         } catch (e: IOException) {
             LOG.debug("Generation with ${endpoint.model} at ${endpoint.serverUrl} failed", e)
             val failure = e.toFailure(endpoint)
@@ -157,20 +159,20 @@ class OllamaClient internal constructor(
      * Fails only when the server can't be reached, because the generation would then wait for another connection that
      * fails the same way, such as for the connect timeout of a host that doesn't answer.
      */
-    private suspend fun modelStops(endpoint: ModelEndpoint): List<String> {
-        modelStops[endpoint]?.takeIf { (_, fetched) -> fetched.elapsedNow() < STOPS_FOR }?.let { return it.first }
-        val stops = try {
+    private suspend fun modelInfo(endpoint: ModelEndpoint): ModelInfo {
+        models[endpoint]?.takeIf { (_, fetched) -> fetched.elapsedNow() < MODEL_INFO_FOR }?.let { return it.first }
+        val info = try {
             interruptible {
                 val request = post(endpoint, "/api/show", OllamaProtocol.modelRequest(endpoint.model))
                 val response = http.send(request, BodyHandlers.ofString())
-                if (response.statusCode() == HTTP_OK) OllamaProtocol.parseStops(response.body()) else null
+                if (response.statusCode() == HTTP_OK) OllamaProtocol.parseModel(response.body()) else null
             }
         } catch (e: IOException) {
             if (e.toFailure(endpoint) is ServerStatus.Unreachable) throw e
             LOG.debug("Could not read the parameters of ${endpoint.model}", e)
             null
         }
-        return stops?.also { modelStops[endpoint] = it to TimeSource.Monotonic.markNow() }.orEmpty()
+        return info?.also { models[endpoint] = it to TimeSource.Monotonic.markNow() } ?: ModelInfo.UNKNOWN
     }
 
     private fun post(
@@ -222,7 +224,7 @@ class OllamaClient internal constructor(
 
         /** A little less than the default `keep_alive` of Ollama. */
         val LOADED_FOR = 4.minutes
-        val STOPS_FOR = 1.minutes
+        val MODEL_INFO_FOR = 1.minutes
     }
 }
 

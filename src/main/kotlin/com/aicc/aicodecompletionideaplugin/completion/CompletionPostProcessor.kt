@@ -47,20 +47,24 @@ object CompletionPostProcessor {
      * in `int x = v|;` or `)` of `x > 0)` in `if (|) {`: the suggestion is inserted right before the rest, so that end
      * would show up twice in a row.
      *
-     * Fill-in-the-middle models usually stop before the rest of the line, so an end that closes a bracket opened
-     * earlier in the suggestion, like `)` in `getName()`, belongs to the suggestion and is kept. The whitespace
-     * at the end of what is kept separates it from the rest of the line, so it stays as far as the rest of the line
-     * doesn't start with its own, like the space of `b, ` before `c)` or of `1 + ` before a repeated `value;`.
+     * An end that closes a bracket opened earlier in the suggestion, like `)` in `getName()`, belongs to the suggestion
+     * and is kept. A bracket that closes one opened before the caret, when the rest of the line starts with it, ends the
+     * suggestion together with what follows it, like `) {` of `10; i++) {` in `for (int i = 0; i < |)`, since the rest
+     * of the line closes that bracket already. The whitespace at the end of what is kept separates it from the rest of
+     * the line, so it stays as far as the rest of the line doesn't start with its own, like the space of `b, ` before
+     * `c)` or of `1 + ` before a repeated `value;`.
      */
     private fun completeLine(text: String, context: CompletionContext): String {
-        val line = text.substringBefore('\n')
-        val trimmed = line.trimEnd(' ', '\t')
+        val firstLine = text.substringBefore('\n')
         val rest = context.restOfLine.trim()
-        val pairs = closedPairs(context.prefix.substringAfterLast('\n'), trimmed, context.restOfLine)
+        val brackets = brackets(context.prefix.substringAfterLast('\n'), firstLine, context.restOfLine)
+        val end = brackets.outerClosers.firstOrNull { rest.startsWith(firstLine[it]) } ?: firstLine.length
+        val line = firstLine.substring(0, end)
+        val trimmed = line.trimEnd(' ', '\t')
         val repeated = (minOf(trimmed.length, rest.length) downTo 1).firstOrNull { length ->
             val start = trimmed.length - length
             rest.startsWith(trimmed.substring(start)) &&
-                pairs.none { (closer, opener) -> closer >= start && opener < start }
+                brackets.pairs.none { (closer, opener) -> closer in start..<trimmed.length && opener < start }
         }
         val kept = if (repeated == null) line else trimmed.dropLast(repeated)
         val spaces = minOf(kept.takeLastWhile(::isSpace).length, context.restOfLine.takeWhile(::isSpace).length)
@@ -68,30 +72,41 @@ object CompletionPostProcessor {
     }
 
     /**
-     * Maps the index of every bracket in [line] that closes one opened earlier in [line] to the index of that opener.
-     * [lineBeforeCaret] is read first, so that a bracket closing one opened before the caret makes no pair, and so that
-     * a literal the caret is in is known. Brackets in double-quoted literals don't count. `<` counts only when a `>`
-     * closes it, as in `List<Int>`: on its own it is a comparison.
+     * The brackets of [line] that close one opened before them. [pairs] maps the index of a bracket that closes one
+     * opened earlier in [line] to the index of that opener, and [outerClosers] are the indexes of brackets that close
+     * one opened before the caret.
      */
-    private fun closedPairs(lineBeforeCaret: String, line: String, restOfLine: String): Map<Int, Int> {
+    private class Brackets(val pairs: Map<Int, Int>, val outerClosers: List<Int>)
+
+    /**
+     * Reads [lineBeforeCaret] first, so that the brackets opened before the caret and a literal the caret is in are
+     * known. Brackets in double-quoted literals don't count. `<` counts only when a `>` closes it, as in `List<Int>`:
+     * on its own it is a comparison.
+     */
+    private fun brackets(lineBeforeCaret: String, line: String, restOfLine: String): Brackets {
         val text = lineBeforeCaret + line
         val ignoredQuotes = mutableSetOf<Int>()
         while (true) {
-            val (pairs, openQuote) = scanPairs(text, lineBeforeCaret.length, ignoredQuotes)
+            val (brackets, openQuote) = scanBrackets(text, lineBeforeCaret.length, ignoredQuotes)
             // A quote that nothing on the line closes, like the one in `'"'`, opens no literal.
-            if (openQuote == null || '"' in restOfLine) return pairs
+            if (openQuote == null || '"' in restOfLine) return brackets
             ignoredQuotes += openQuote
         }
     }
 
-    /** The pairs of [closedPairs], and the start of a literal that is still open at the end of [text], if any. */
-    private fun scanPairs(text: String, offset: Int, ignoredQuotes: Set<Int>): Pair<Map<Int, Int>, Int?> {
+    /** The [Brackets] of the part of [text] from [offset], and the start of a literal still open at its end, if any. */
+    private fun scanBrackets(text: String, offset: Int, ignoredQuotes: Set<Int>): Pair<Brackets, Int?> {
         val pairs = mutableMapOf<Int, Int>()
+        val outerClosers = mutableListOf<Int>()
         val opened = ArrayDeque<Int>()
         fun innermost() = opened.lastOrNull()?.let { text[it] }
         fun close(index: Int) {
             val opener = opened.removeLast()
-            if (opener >= offset) pairs[index - offset] = opener - offset
+            if (opener >= offset) {
+                pairs[index - offset] = opener - offset
+            } else if (index >= offset) {
+                outerClosers += index - offset
+            }
         }
         var literalStart: Int? = null
         var i = 0
@@ -110,7 +125,7 @@ object CompletionPostProcessor {
             }
             i++
         }
-        return pairs to literalStart
+        return Brackets(pairs, outerClosers) to literalStart
     }
 
     private fun isSpace(c: Char) = c == ' ' || c == '\t'
@@ -120,20 +135,21 @@ object CompletionPostProcessor {
         if (cutByTokenLimit && lines.size > 1) lines = lines.dropLast(1)
         // A line break at the end leaves a blank last line, which no line of the suffix would match.
         lines = lines.take(MAX_LINES).dropLastWhile { it.isBlank() }
-        lines = lines.dropLast(suffixOverlap(lines, context))
-        return lines.joinToString("\n").trimEnd()
+        return lines.take(firstRepeatedLine(lines, context)).joinToString("\n").trimEnd()
     }
 
     /**
-     * How many trailing [lines] repeat the code that already follows the caret, such as the closing brace of the
-     * enclosing block. Lines are compared with their indentation, so a brace that closes a block opened by the
-     * completion itself is not mistaken for the one in the suffix.
+     * The index of the first of [lines] that repeats the line of code that follows the caret, such as the closing
+     * brace of the enclosing block, or the size of [lines]. The model has written past the gap then, and what follows
+     * repeats the suffix or replaces it. Lines are compared with their indentation, so a brace that closes a block
+     * opened by the completion itself is not mistaken for the one in the suffix.
      */
-    private fun suffixOverlap(lines: List<String>, context: CompletionContext): Int {
+    private fun firstRepeatedLine(lines: List<String>, context: CompletionContext): Int {
         val caretLineStart = context.prefix.substringAfterLast('\n')
-        val written = lines.mapIndexed { i, line -> (if (i == 0) caretLineStart + line else line).trimEnd() }
-        val following = context.suffix.lines().drop(1).map { it.trimEnd() }.filter { it.isNotEmpty() }
-        return (minOf(written.size, following.size) downTo 1)
-            .firstOrNull { written.takeLast(it) == following.take(it) } ?: 0
+        val following = context.suffix.lines().drop(1).map { it.trimEnd() }.firstOrNull { it.isNotEmpty() }
+        val repeated = lines.indices.firstOrNull { i ->
+            (if (i == 0) caretLineStart + lines[i] else lines[i]).trimEnd() == following
+        }
+        return repeated ?: lines.size
     }
 }
