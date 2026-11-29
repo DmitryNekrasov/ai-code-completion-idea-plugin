@@ -40,3 +40,7 @@ bin/
 
 ### Mac OS ###
 .DS_Store
+
+### Gradle and IntelliJ Platform Gradle Plugin ###
+.kotlin/
+.intellijPlatform/
