@@ -17,8 +17,11 @@ import javax.swing.text.JTextComponent
 class AICCConfigurable : BoundConfigurable(AICCBundle.message("settings.displayName")) {
     private lateinit var settingsPanel: DialogPanel
 
+    /** Read on every use: loading the settings again replaces the state object. */
+    private val state: AICCSettings.State
+        get() = AICCSettings.getInstance().state
+
     override fun createPanel(): DialogPanel {
-        val state = AICCSettings.getInstance().state
         settingsPanel = panel {
             row(AICCBundle.message("settings.serverUrl.label")) {
                 textField()

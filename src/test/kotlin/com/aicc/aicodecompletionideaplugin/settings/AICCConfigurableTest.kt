@@ -68,6 +68,15 @@ class AICCConfigurableTest : BasePlatformTestCase() {
         assertEquals(2, backend.contexts.size)
     }
 
+    fun testAppliesToSettingsLoadedWhileThePageIsOpen() {
+        AICCSettings.getInstance().loadState(AICCSettings.State())
+        modelField.text = "qwen2.5-coder:1.5b"
+
+        configurable.apply()
+
+        assertEquals("qwen2.5-coder:1.5b", AICCSettings.getInstance().endpoint.model)
+    }
+
     fun testSurroundingWhitespaceIsNoChange() {
         serverUrlField.text = AICCSettings.DEFAULT_SERVER_URL + " "
         modelField.text = " " + AICCSettings.DEFAULT_MODEL
