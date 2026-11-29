@@ -71,5 +71,9 @@ class AICCSettingsTest {
         assertFalse(AICCSettings.isValidServerUrl("ftp://localhost:11434"))
         assertFalse(AICCSettings.isValidServerUrl("http://"))
         assertFalse(AICCSettings.isValidServerUrl("http://local host"))
+        assertFalse(AICCSettings.isValidServerUrl("http://localhost:99999"))
+        assertFalse(AICCSettings.isValidServerUrl("http://localhost:11434?x=1"))
+        assertFalse(AICCSettings.isValidServerUrl("http://localhost:11434#x"))
+        assertTrue(AICCSettings.isValidServerUrl("http://localhost:8080/ollama"))
     }
 }

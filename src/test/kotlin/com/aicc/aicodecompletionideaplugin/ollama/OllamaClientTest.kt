@@ -209,6 +209,17 @@ class OllamaClientTest {
     }
 
     @Test
+    fun `reports a server URL with a port out of range`() = runBlocking {
+        val url = "http://localhost:99999"
+
+        val failure = assertFailsWith<BackendException> {
+            client().generate(ModelEndpoint(url, "codellama:7b-code"), context) { false }
+        }.failure
+
+        assertEquals(ServerStatus.InvalidUrl(url), failure)
+    }
+
+    @Test
     fun `reports a server that is not running`() = runBlocking {
         val url = "http://127.0.0.1:${ServerSocket(0).use { it.localPort }}"
 

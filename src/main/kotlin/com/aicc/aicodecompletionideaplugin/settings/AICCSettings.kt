@@ -47,7 +47,9 @@ class AICCSettings : SimplePersistentStateComponent<AICCSettings.State>(State())
             } catch (_: URISyntaxException) {
                 return false
             }
-            return uri.scheme in setOf("http", "https") && !uri.host.isNullOrEmpty()
+            // The request paths are appended to the URL, so a query or a fragment would end up before them.
+            return uri.scheme in setOf("http", "https") && !uri.host.isNullOrEmpty() && uri.port in -1..65535 &&
+                uri.rawQuery == null && uri.rawFragment == null
         }
     }
 }

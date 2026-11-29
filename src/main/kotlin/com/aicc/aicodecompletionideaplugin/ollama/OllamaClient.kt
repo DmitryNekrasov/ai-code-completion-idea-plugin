@@ -66,6 +66,9 @@ class OllamaClient internal constructor(
         } catch (e: IOException) {
             LOG.debug("Generation with ${endpoint.model} at ${endpoint.serverUrl} failed", e)
             throw BackendException(e.toFailure(endpoint), e)
+        } catch (e: IllegalArgumentException) {
+            // The JDK client checks the port of the URL only when it sends the request.
+            throw BackendException(ServerStatus.InvalidUrl(endpoint.serverUrl), e)
         }
     } ?: throw BackendException(ServerStatus.Timeout)
 
@@ -102,7 +105,7 @@ class OllamaClient internal constructor(
             response.thenAccept { it.body().close() }
             throw e
         } catch (e: ExecutionException) {
-            throw e.cause as? IOException ?: IOException(e.cause)
+            throw e.cause as? IOException ?: e.cause as? IllegalArgumentException ?: IOException(e.cause)
         }
     }
 
