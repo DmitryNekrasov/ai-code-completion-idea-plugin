@@ -104,7 +104,7 @@ class CompletionEngineTest {
     }
 
     @Test
-    fun `answer for the server set before the settings changed does not change the status`() {
+    fun `failure of a request sent before the settings changed changes nothing`() {
         val previous = endpoint
         backend.reply = {
             endpoint = endpoint.copy(serverUrl = "http://localhost:11435")
@@ -114,6 +114,21 @@ class CompletionEngineTest {
         assertNull(complete())
 
         assertEquals(ServerStatus.Unknown, serverStatus.status)
+        assertEquals(0, statistics.cacheMisses)
+    }
+
+    @Test
+    fun `answer to a request sent before the settings changed is dropped`() {
+        backend.reply = {
+            endpoint = endpoint.copy(model = "qwen2.5-coder:1.5b")
+            Generation("a + b", "stop")
+        }
+
+        assertNull(complete())
+
+        assertEquals(ServerStatus.Unknown, serverStatus.status)
+        assertEquals(0, statistics.cacheMisses)
+        assertEquals(0, statistics.completedRequests)
     }
 
     @Test
