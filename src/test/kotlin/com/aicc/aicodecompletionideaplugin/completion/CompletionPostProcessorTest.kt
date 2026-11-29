@@ -121,6 +121,21 @@ class CompletionPostProcessorTest {
     }
 
     @Test
+    fun `single-line completion ends before a bracket that the rest of the line closes already`() {
+        val forHeader = CompletionContext(prefix = "        for (int i = 0; i < ", suffix = ")\n    }\n")
+
+        assertEquals("10; i++", process("10; i++) {", forHeader))
+        assertEquals("x > 0", process("x > 0) {", CompletionContext(prefix = "if (", suffix = ")\n")))
+        assertEquals("a[i]", process("a[i]] = 0", CompletionContext(prefix = "b[", suffix = "]\n")))
+        assertEquals("n && j > 5", process("n && j > 5) {", CompletionContext(prefix = "if (i < ", suffix = ")\n")))
+    }
+
+    @Test
+    fun `single-line completion keeps a bracket that closes one opened before the caret if the rest of the line does not`() {
+        assertEquals("a)", process("a)", CompletionContext(prefix = "foo(", suffix = " // note\n")))
+    }
+
+    @Test
     fun `single-line completion pairs the angle brackets of type arguments like brackets`() {
         val typeArguments = CompletionContext(prefix = "val m = HashMap<", suffix = ">()\n")
 
@@ -187,6 +202,16 @@ class CompletionPostProcessorTest {
         assertEquals("return 1", process("return 1\n}\n", emptyBody))
         assertEquals("return 1", process("return 1\n}\n <EOT>", emptyBody))
         assertEquals("return 1", process("return 1\n}\n    \n", emptyBody))
+    }
+
+    @Test
+    fun `multi-line completion ends before it repeats the line that follows the caret`() {
+        val context = CompletionContext(
+            prefix = "        if (a == 0 || b == 0) {\n            return Math.ma",
+            suffix = "\n        }\n        while (b != 0) {\n",
+        )
+
+        assertEquals("x(a, b);", process("x(a, b);\n        }\n        if (a < 0) {\n            a = -a;\n        }", context))
     }
 
     @Test
