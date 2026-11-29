@@ -45,6 +45,13 @@ class CompletionPostProcessorTest {
     }
 
     @Test
+    fun `keeps the closing tag of HTML strikethrough`() {
+        val html = CompletionContext(prefix = "<p><s>", suffix = "\n</p>\n")
+
+        assertEquals("\$20</s> \$15", process("\$20</s> \$15", html))
+    }
+
+    @Test
     fun `trims trailing spaces and tabs`() {
         assertEquals(" a + b", process(" a + b \t"))
     }

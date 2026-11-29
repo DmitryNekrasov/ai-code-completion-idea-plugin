@@ -23,7 +23,6 @@ object CompletionPostProcessor {
         "<fim_middle>",
         "<file_sep>",
         "<|im_end|>",
-        "</s>",
     )
 
     /** Whether generating more is pointless because nothing after this point would be shown. */
