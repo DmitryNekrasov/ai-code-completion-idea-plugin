@@ -15,6 +15,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.net.ServerSocket
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -115,6 +116,27 @@ class OllamaClientTest {
         assertTrue(server.streaming.await(2, TimeUnit.SECONDS))
 
         val cancellation = measureTime { generation.cancelAndJoin() }
+
+        assertTrue(cancellation < 1.seconds, "cancellation took $cancellation")
+        assertTrue(server.disconnected.await(2, TimeUnit.SECONDS), "the server should see the client disconnect")
+    }
+
+    @Test
+    fun `cancelling the coroutine before the response starts aborts the request`() = runBlocking {
+        val requested = CountDownLatch(1)
+        val cancelled = CountDownLatch(1)
+        server.handle("/api/generate") {
+            requested.countDown()
+            // Like Ollama, which sends the headers only with the first token, after it has evaluated the prompt.
+            cancelled.await(5, TimeUnit.SECONDS)
+            it.streamForever()
+        }
+        val client = client()
+        val generation = launch(Dispatchers.Default) { client.generate() }
+        assertTrue(requested.await(2, TimeUnit.SECONDS))
+
+        val cancellation = measureTime { generation.cancelAndJoin() }
+        cancelled.countDown()
 
         assertTrue(cancellation < 1.seconds, "cancellation took $cancellation")
         assertTrue(server.disconnected.await(2, TimeUnit.SECONDS), "the server should see the client disconnect")
