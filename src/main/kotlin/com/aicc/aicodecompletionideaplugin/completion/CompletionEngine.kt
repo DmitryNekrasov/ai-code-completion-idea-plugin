@@ -53,7 +53,9 @@ class CompletionEngine internal constructor(
     ): String? {
         val start = TimeSource.Monotonic.markNow()
         val generation = try {
-            backend().generate(requested, context, CompletionPostProcessor::isEnough)
+            val backend = backend()
+            backend.warmUp(requested)
+            backend.generate(requested, context, CompletionPostProcessor::isEnough)
         } catch (e: BackendException) {
             if (requested == endpoint()) {
                 statistics.onCacheMiss()

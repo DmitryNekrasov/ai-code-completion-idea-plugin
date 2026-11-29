@@ -76,7 +76,7 @@ class OllamaProtocolTest {
 
     @Test
     fun `show request names the model`() {
-        assertEquals("""{"model":"qwen2.5-coder:1.5b"}""", OllamaProtocol.showRequest("qwen2.5-coder:1.5b"))
+        assertEquals("""{"model":"qwen2.5-coder:1.5b"}""", OllamaProtocol.modelRequest("qwen2.5-coder:1.5b"))
     }
 
     @Test

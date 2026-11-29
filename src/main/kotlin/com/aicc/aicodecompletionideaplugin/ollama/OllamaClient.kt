@@ -9,7 +9,9 @@ import com.aicc.aicodecompletionideaplugin.status.ServerStatus
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.diagnostic.logger
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
@@ -45,10 +47,11 @@ private val LOG = logger<OllamaClient>()
  */
 @Service(Service.Level.APP)
 class OllamaClient internal constructor(
+    private val scope: CoroutineScope,
     private val responseTimeout: Duration,
     private val generationTimeout: Duration,
 ) : CompletionBackend, Disposable {
-    constructor() : this(responseTimeout = 10.seconds, generationTimeout = 15.seconds)
+    constructor(scope: CoroutineScope) : this(scope, responseTimeout = 10.seconds, generationTimeout = 15.seconds)
 
     private val http = HttpClient.newBuilder()
         .version(HttpClient.Version.HTTP_1_1)
@@ -61,6 +64,34 @@ class OllamaClient internal constructor(
      */
     private val modelStops = ConcurrentHashMap<ModelEndpoint, Pair<List<String>, TimeMark>>()
 
+    /** When each model last answered, to guess whether Ollama still keeps it loaded. */
+    private val lastAnswers = ConcurrentHashMap<ModelEndpoint, TimeMark>()
+    private val loading: MutableSet<ModelEndpoint> = ConcurrentHashMap.newKeySet()
+
+    /**
+     * Ollama stops loading a model as soon as the request that asked for it goes away, and typing cancels requests
+     * faster than a model loads on a slow machine. So the model is loaded by a request of its own that typing doesn't
+     * cancel, unless it answered recently: Ollama keeps a model loaded for 5 minutes after its last request by default.
+     */
+    override fun warmUp(endpoint: ModelEndpoint) {
+        if (lastAnswers[endpoint]?.let { it.elapsedNow() < LOADED_FOR } == true || !loading.add(endpoint)) return
+        scope.launch {
+            try {
+                val request = post(endpoint, "/api/generate", OllamaProtocol.modelRequest(endpoint.model), LOAD_TIMEOUT)
+                val response = interruptible { http.send(request, BodyHandlers.discarding()) }
+                if (response.statusCode() == HTTP_OK) lastAnswers[endpoint] = TimeSource.Monotonic.markNow()
+            } catch (e: IOException) {
+                LOG.debug("Could not load ${endpoint.model} at ${endpoint.serverUrl}", e)
+            } catch (e: BackendException) {
+                LOG.debug("Could not load ${endpoint.model} at ${endpoint.serverUrl}", e)
+            } catch (e: IllegalArgumentException) {
+                LOG.debug("Could not load ${endpoint.model} at ${endpoint.serverUrl}", e)
+            } finally {
+                loading.remove(endpoint)
+            }
+        }
+    }
+
     override suspend fun generate(
         endpoint: ModelEndpoint,
         context: CompletionContext,
@@ -69,6 +100,7 @@ class OllamaClient internal constructor(
         try {
             val body = OllamaProtocol.generateRequest(endpoint.model, context, modelStops(endpoint))
             interruptible { stream(post(endpoint, "/api/generate", body), endpoint, isEnough) }
+                .also { lastAnswers[endpoint] = TimeSource.Monotonic.markNow() }
         } catch (e: IOException) {
             LOG.debug("Generation with ${endpoint.model} at ${endpoint.serverUrl} failed", e)
             throw BackendException(e.toFailure(endpoint), e)
@@ -123,7 +155,7 @@ class OllamaClient internal constructor(
         modelStops[endpoint]?.takeIf { (_, fetched) -> fetched.elapsedNow() < STOPS_FOR }?.let { return it.first }
         val stops = try {
             interruptible {
-                val request = post(endpoint, "/api/show", OllamaProtocol.showRequest(endpoint.model))
+                val request = post(endpoint, "/api/show", OllamaProtocol.modelRequest(endpoint.model))
                 val response = http.send(request, BodyHandlers.ofString())
                 if (response.statusCode() == HTTP_OK) OllamaProtocol.parseStops(response.body()) else null
             }
@@ -135,10 +167,15 @@ class OllamaClient internal constructor(
         return stops?.also { modelStops[endpoint] = it to TimeSource.Monotonic.markNow() }.orEmpty()
     }
 
-    private fun post(endpoint: ModelEndpoint, path: String, body: String): HttpRequest =
+    private fun post(
+        endpoint: ModelEndpoint,
+        path: String,
+        body: String,
+        timeout: Duration = responseTimeout,
+    ): HttpRequest =
         try {
             HttpRequest.newBuilder(URI.create(endpoint.serverUrl.trimEnd('/') + path))
-                .timeout(responseTimeout.toJavaDuration())
+                .timeout(timeout.toJavaDuration())
                 .header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(body))
                 .build()
@@ -173,6 +210,12 @@ class OllamaClient internal constructor(
     private companion object {
         /** A refused connection fails at once, so this only bounds a host that doesn't answer, like a remote one. */
         val CONNECT_TIMEOUT = 5.seconds
+
+        /** Loading a model from a slow disk can take minutes. */
+        val LOAD_TIMEOUT = 5.minutes
+
+        /** A little less than the default `keep_alive` of Ollama. */
+        val LOADED_FOR = 4.minutes
         val STOPS_FOR = 1.minutes
     }
 }

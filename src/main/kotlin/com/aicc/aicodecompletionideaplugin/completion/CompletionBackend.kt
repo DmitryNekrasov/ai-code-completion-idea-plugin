@@ -9,6 +9,12 @@ data class Generation(val text: String, val doneReason: String?)
 
 interface CompletionBackend {
     /**
+     * Starts what [generate] needs and what must not be cancelled together with a request, such as loading the model.
+     * Called before every [generate], so it returns at once.
+     */
+    fun warmUp(endpoint: ModelEndpoint) {}
+
+    /**
      * Generates the text between the prefix and the suffix of [context].
      *
      * @param isEnough called with the text generated so far; returning `true` stops the generation.

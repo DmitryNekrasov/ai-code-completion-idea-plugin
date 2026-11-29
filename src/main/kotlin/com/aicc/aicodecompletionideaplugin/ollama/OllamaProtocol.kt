@@ -60,7 +60,8 @@ internal object OllamaProtocol {
         }.toString()
     }
 
-    fun showRequest(model: String): String = buildJsonObject { put("model", model) }.toString()
+    /** The body of `/api/show`, and of `/api/generate` without a prompt, which only loads the model. */
+    fun modelRequest(model: String): String = buildJsonObject { put("model", model) }.toString()
 
     /** Reads the `stop` lines of the `parameters` text, for example `stop    "<|endoftext|>"`. */
     fun parseStops(showResponse: String): List<String> {

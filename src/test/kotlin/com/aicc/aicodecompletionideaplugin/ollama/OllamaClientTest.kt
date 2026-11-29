@@ -6,7 +6,10 @@ import com.aicc.aicodecompletionideaplugin.completion.Generation
 import com.aicc.aicodecompletionideaplugin.completion.ModelEndpoint
 import com.aicc.aicodecompletionideaplugin.ollama.FakeOllamaServer.Companion.chunk
 import com.aicc.aicodecompletionideaplugin.status.ServerStatus
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -30,11 +33,12 @@ import kotlin.time.measureTime
 class OllamaClientTest {
     private val server = FakeOllamaServer()
     private val clients = mutableListOf<OllamaClient>()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val endpoint = ModelEndpoint(server.url, "codellama:7b-code")
     private val context = CompletionContext(prefix = "fun sum(a: Int, b: Int) = ", suffix = "\n")
 
     private fun client(responseTimeout: Duration = 5.seconds, generationTimeout: Duration = 30.seconds) =
-        OllamaClient(responseTimeout, generationTimeout).also { clients += it }
+        OllamaClient(scope, responseTimeout, generationTimeout).also { clients += it }
 
     private suspend fun OllamaClient.generate(isEnough: (CharSequence) -> Boolean = { false }) =
         generate(endpoint, context, isEnough)
@@ -44,6 +48,7 @@ class OllamaClientTest {
 
     @AfterTest
     fun tearDown() {
+        scope.cancel()
         clients.forEach { it.dispose() }
         server.close()
     }
@@ -169,6 +174,57 @@ class OllamaClientTest {
         server.handle("/api/generate") { it.respond(404, """{"error":"route not found"}""") }
 
         assertEquals(ServerStatus.Error("route not found"), failureOf())
+    }
+
+    @Test
+    fun `warming up loads the model with a request that a cancelled generation does not cancel`() = runBlocking {
+        val loaded = CountDownLatch(1)
+        server.handleBodies("/api/generate") { exchange, body ->
+            if ("prompt" in body) {
+                exchange.streamForever()
+            } else {
+                Thread.sleep(500)
+                exchange.respond(200, chunk("", done = true, doneReason = "load"))
+                loaded.countDown()
+            }
+        }
+        val client = client()
+
+        client.warmUp(endpoint)
+        val generation = launch(Dispatchers.Default) { client.generate() }
+        assertTrue(server.streaming.await(2, TimeUnit.SECONDS))
+        generation.cancelAndJoin()
+
+        assertTrue(loaded.await(2, TimeUnit.SECONDS), "the model should finish loading")
+        assertEquals(listOf("""{"model":"codellama:7b-code"}"""), server.bodiesOf("/api/generate").filter { "prompt" !in it })
+    }
+
+    @Test
+    fun `warming up starts one load at a time`() = runBlocking {
+        val loaded = CountDownLatch(1)
+        server.handle("/api/generate") {
+            Thread.sleep(300)
+            it.respond(200, chunk("", done = true, doneReason = "load"))
+            loaded.countDown()
+        }
+        val client = client()
+
+        repeat(5) { client.warmUp(endpoint) }
+
+        assertTrue(loaded.await(2, TimeUnit.SECONDS))
+        assertEquals(1, server.bodiesOf("/api/generate").size)
+    }
+
+    @Test
+    fun `warming up skips a model that has just answered`() = runBlocking {
+        server.handle("/api/generate") { it.streamLines(chunk(" a + b", done = true, doneReason = "stop")) }
+        val client = client()
+        client.generate()
+
+        client.warmUp(endpoint)
+        Thread.sleep(300)
+
+        assertEquals(1, server.bodiesOf("/api/generate").size)
     }
 
     @Test

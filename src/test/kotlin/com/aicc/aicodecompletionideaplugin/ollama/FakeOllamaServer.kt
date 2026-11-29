@@ -31,10 +31,15 @@ class FakeOllamaServer : AutoCloseable {
     val disconnected = CountDownLatch(1)
 
     fun handle(path: String, handler: FakeOllamaServer.(HttpExchange) -> Unit) {
+        handleBodies(path) { exchange, _ -> handler(exchange) }
+    }
+
+    fun handleBodies(path: String, handler: FakeOllamaServer.(HttpExchange, String) -> Unit) {
         server.createContext(path) { exchange ->
-            requests += Request(path, exchange.requestBody.readAllBytes().decodeToString())
+            val body = exchange.requestBody.readAllBytes().decodeToString()
+            requests += Request(path, body)
             try {
-                handler(this, exchange)
+                handler(this, exchange, body)
             } finally {
                 exchange.close()
             }
