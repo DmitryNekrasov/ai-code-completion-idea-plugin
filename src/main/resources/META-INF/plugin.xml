@@ -1,40 +1,45 @@
-<!-- Plugin Configuration File. Read more: https://plugins.jetbrains.com/docs/intellij/plugin-configuration-file.html -->
 <idea-plugin>
-  <!-- Unique identifier of the plugin. It should be FQN. It cannot be changed between the plugin versions. -->
   <id>com.aicc.ai-code-completion-idea-plugin</id>
-
-  <!-- Public plugin name should be written in Title Case.
-       Guidelines: https://plugins.jetbrains.com/docs/marketplace/plugin-overview-page.html#plugin-name -->
-  <name>AI-CODE-COMPLETION</name>
-
-  <!-- A displayed Vendor name or Organization ID displayed on the Plugins Page. -->
+  <name>AI Code Completion</name>
   <vendor email="scannorone@gmail.com" url="https://github.com/DmitryNekrasov">ScanNorOne</vendor>
 
-  <!-- Description of the plugin displayed on the Plugin Page and IDE Plugin Manager.
-       Simple HTML elements (text formatting, paragraphs, and lists) can be added inside of <![CDATA[ ]]> tag.
-       Guidelines: https://plugins.jetbrains.com/docs/marketplace/plugin-overview-page.html#plugin-description -->
-  <description>Implementation of IntelliJ IDEA code completion plugin using a local LLM</description>
+  <description><![CDATA[
+    <p>Inline code completion from a local <a href="https://ollama.com">Ollama</a> model.</p>
+    <ul>
+      <li>Suggests the rest of the line, or the next few lines, as gray text while you type. Press <kbd>Tab</kbd> to
+        accept a suggestion.</li>
+      <li>Ask for a suggestion at any position with <b>Code | Code Completion | Call Inline Completion</b>
+        (<kbd>Shift+Alt+\</kbd>).</li>
+      <li>Works with any Ollama model that can fill in the middle, such as <code>codellama:7b-code</code> or
+        <code>qwen2.5-coder</code>. Choose the server and the model in <b>Settings | Tools | AI Code Completion</b>.</li>
+      <li>The status bar shows whether Ollama answers, and <b>Tools | AI Code Completion Statistics</b> shows how many
+        suggestions you accepted.</li>
+    </ul>
+    <p><a href="https://github.com/DmitryNekrasov/ai-code-completion-idea-plugin">Source code and issues</a></p>
+  ]]></description>
 
-  <!-- Product and plugin compatibility requirements.
-       Read more: https://plugins.jetbrains.com/docs/intellij/plugin-compatibility.html -->
   <depends>com.intellij.modules.platform</depends>
 
-  <!-- Extension points defined by the plugin.
-       Read more: https://plugins.jetbrains.com/docs/intellij/plugin-extension-points.html -->
+  <resource-bundle>messages.AICCBundle</resource-bundle>
+
   <extensions defaultExtensionNs="com.intellij">
-    <inline.completion.provider implementation="com.aicc.aicodecompletionideaplugin.AICCInlineCompletionProvider"/>
-    <statusBarWidgetFactory implementation="com.aicc.aicodecompletionideaplugin.AICCStatusBarWidgetFactory" id="AICCStatusBarWidgetFactory"/>
+    <inline.completion.provider
+            id="AICCInlineCompletionProvider"
+            implementation="com.aicc.aicodecompletionideaplugin.completion.AICCInlineCompletionProvider"/>
+    <statusBarWidgetFactory
+            id="AICCStatusBarWidgetFactory"
+            implementation="com.aicc.aicodecompletionideaplugin.ui.AICCStatusBarWidgetFactory"/>
     <applicationConfigurable
             parentId="tools"
-            instance="com.aicc.aicodecompletionideaplugin.config.AICCConfig"
+            instance="com.aicc.aicodecompletionideaplugin.settings.AICCConfigurable"
             id="com.aicc.aicodecompletionideaplugin.config.AICCConfig"
-            displayName="AI code completion idea"/>
-    <applicationService serviceImplementation="com.aicc.aicodecompletionideaplugin.config.AICCState"/>
+            key="settings.displayName"/>
+    <notificationGroup id="AI Code Completion" displayType="BALLOON" key="notification.group.name"/>
   </extensions>
+
   <actions>
     <action id="com.aicc.aicodecompletionideaplugin.AICCStatsPopupDialogAction"
-            class="com.aicc.aicodecompletionideaplugin.AICCStatsPopupDialogAction" text="AI Code Completion Stats"
-            description="AI code completion stats">
+            class="com.aicc.aicodecompletionideaplugin.ui.AICCStatsPopupDialogAction">
       <add-to-group group-id="ToolsMenu" anchor="first"/>
     </action>
   </actions>

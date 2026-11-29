@@ -4,20 +4,27 @@ Implementation of IntelliJ IDEA code completion plugin using a local LLM.
 
 ### Overview
 
-The plugin is designed to enhance the coding experience within an IDE by providing inline code completion suggestions. It operates by analyzing the context around the caret position in the editor, leveraging both a local cache and an external AI model to generate relevant code snippets. These suggestions are presented as gray text directly in the editor, allowing developers to incorporate them into their code with minimal interruption. The plugin's functionality can be summarized in several key steps:
+The plugin shows inline code completion suggestions from a local [Ollama](https://ollama.com/) model. A suggestion appears as gray text at the caret, and `Tab` inserts it. A request goes through these steps:
 
-1. **Identification of Context.** When a code completion request is initiated, the plugin identifies the current context by splitting the document text around the caret position into a prefix and suffix. This context is crucial for generating relevant suggestions.
-2. **Cache Query.** The plugin first checks its local cache using the prefix and, if available, the last line of the prefix as keys. If a match is found, it is considered a cache hit, and the cached suggestion is used.
-3. **AI Model Query.** If no relevant suggestion is found in the cache (a cache miss), the plugin queries an external AI model with the prefix and suffix. The AI model returns a suggestion that is potentially added to the cache for future use.
-4. **Suggestion Processing.** The returned suggestion may be adjusted to a single-line format based on certain criteria evaluated by the `AICCStatisticAnalyzer`. This step ensures that the suggestions fit seamlessly into the code without disrupting the coding flow.
-5. **Inline Completion Suggestion.** The processed suggestion is then provided to the developer as an inline completion suggestion. This suggestion appears as gray text directly in the editor, offering a non-intrusive way to enhance coding efficiency.
-6. **Cache Management.** The plugin also includes functionality to pre-emptively cache suggestions for a smoother user experience. It predicts the next likely input from the user by concatenating the current suggestion to the prefix and querying for a new suggestion based on this new prefix and the original suffix.
-7. **Insertion Handling.** After a suggestion is inserted, the plugin records this event for statistical purposes, helping to measure the success and utility of the provided suggestions.
-8. **Enablement Check.** The plugin checks whether inline completion should be enabled based on the current context, specifically if the text at the caret position should not be skipped according to predefined criteria.
+1. Enablement check. After each typed character the plugin looks at the characters around the caret and skips positions where a suggestion is rarely useful, for example inside an identifier or a literal, or right after `;`, `{` or `)`. Paste and other changes that are not typing don't start a request.
+2. Debounce. The request waits 150 ms, so fast typing gives one request instead of one per key. A newer request cancels the older one, and the HTTP request to Ollama is cancelled with it, so Ollama stops generating.
+3. Context. The plugin takes the text before the caret, about 4 KB starting at a line boundary, and about 600 characters after the caret. For text that takes many tokens, like a table of numbers or Korean prose, it takes less, so that the prompt fits into the 4096-token context of Ollama. The start of the text before the caret moves only in 1 KB steps, so Ollama can reuse its prompt cache between keystrokes.
+4. Cache query. If exactly the same context was completed before with the same model, the cached suggestion is used, this is a cache hit. Otherwise it is a cache miss, and the plugin asks the model.
+5. Model query. The plugin uses the native fill-in-the-middle mode of the Ollama `/api/generate` endpoint, with a token limit and stop sequences. In the middle of a line the suggestion is limited to the rest of the line, at the end of a line it can take several lines.
+6. Suggestion processing. The plugin removes end-of-text markers, keeps the leading whitespace, and cuts the text that repeats what already follows the caret, like a closing parenthesis or brace. If you rarely accept suggestions, a multi-line suggestion is shortened to its first statement, see `AICCStatisticAnalyzer`.
+7. Statistics. The plugin counts shown and accepted suggestions and the response time of the model.
 
-This plugin aims to streamline the coding process by reducing the need for manual code lookups and typing, thereby increasing developer productivity and code quality.
+You can also ask for a suggestion at any position with Code -> Code Completion -> Call Inline Completion (`Shift+Alt+\`).
+
+The status bar shows whether Ollama answers, like `AICC: OK` or `AICC: Offline`, and its tooltip shows the server, the model and the cache hits and misses. Clicking it, or Tools -> AI Code Completion Statistics, opens the statistics. If Ollama is not running or the model is not installed, a notification says so and links to the settings.
 
 For more information, you can review the documentation provided in the source code.
+
+### Settings
+
+Settings -> Tools -> AI Code Completion has 2 fields:
+- Ollama server URL, `http://localhost:11434` by default.
+- Model, `codellama:7b-code` by default. Any Ollama model that supports fill-in-the-middle works, for example `qwen2.5-coder:1.5b`. The model has to be pulled first.
 
 ### How to use
 
@@ -29,7 +36,7 @@ curl -fsSL https://ollama.com/install.sh | sh
 ```
 Ollama is running
 ```
-3. Pull `codellama:7b-code` model:
+3. Pull `codellama:7b-code` model, or another model that supports fill-in-the-middle:
 ```bash
 ollama pull codellama:7b-code
 ```
@@ -42,7 +49,7 @@ You should see output similar to the following:
 NAME             	ID          	SIZE  	MODIFIED   
 codellama:7b-code	fc84f39375bc	3.8 GB	5 days ago
 ```
-5. Download the latest version of the plugin from the Releases section.
+5. Download `ai-code-completion-idea-plugin-<version>.zip` of the latest version from the Releases section (the `.jar` works too), or build it with `./gradlew buildPlugin`, the zip is then in `build/distributions`.
 6. Open IntelliJ IDEA, Choose **Settings -> Plugins -> Gear-Icon -> Install Plugin from Disk...**, and select the downloaded plugin.
    
    ![settings_window](settings_window.png "Settings")

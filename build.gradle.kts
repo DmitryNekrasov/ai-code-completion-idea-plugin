@@ -1,8 +1,8 @@
+import org.jetbrains.intellij.platform.gradle.TestFrameworkType
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
     kotlin("jvm") version "2.1.10"
-    id("java")
     id("org.jetbrains.intellij.platform")
 }
 
@@ -17,14 +17,12 @@ repositories {
 }
 
 dependencies {
-    implementation("io.github.amithkoujalgi:ollama4j:1.0.70")
-    implementation("org.slf4j:slf4j-jdk14:2.1.0-alpha1")
-    implementation("com.google.guava:guava:33.5.0-jre")
-    testImplementation(kotlin("test"))
     testImplementation(kotlin("test-junit"))
 
     intellijPlatform {
         intellijIdeaCommunity("2025.1.1")
+        testFramework(TestFrameworkType.Platform)
+        pluginVerifier()
     }
 }
 
@@ -33,6 +31,12 @@ intellijPlatform {
         ideaVersion {
             sinceBuild = "251"
             untilBuild = "253.*"
+        }
+    }
+
+    pluginVerification {
+        ides {
+            recommended()
         }
     }
 
@@ -48,24 +52,23 @@ intellijPlatform {
 }
 
 tasks {
+    test {
+        // OllamaLiveTest needs a local Ollama server, so it runs only on request, and then never from a cache.
+        // The test also skips itself without the variable, the exclusion keeps it out of the reports.
+        if (providers.environmentVariable("AICC_OLLAMA_E2E").orNull == "1") {
+            outputs.upToDateWhen { false }
+            outputs.cacheIf { false }
+        } else {
+            exclude("**/OllamaLiveTest*")
+        }
+    }
     withType<JavaCompile> {
-        sourceCompatibility = "17"
-        targetCompatibility = "17"
+        options.release = 21
     }
     withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile> {
         compilerOptions {
-            jvmTarget.set(JvmTarget.JVM_17)
+            jvmTarget = JvmTarget.JVM_21
+            freeCompilerArgs.add("-Xjdk-release=21")
         }
-    }
-
-    jar {
-        manifest {
-            attributes["Implementation-Title"] = "AI Code Completion"
-            attributes["Implementation-Version"] = version
-        }
-        duplicatesStrategy = DuplicatesStrategy.EXCLUDE
-        from({
-            configurations.runtimeClasspath.get().map { if (it.isDirectory) it else zipTree(it) }
-        })
     }
 }

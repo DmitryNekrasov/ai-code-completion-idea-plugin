@@ -1,0 +1,139 @@
+package com.aicc.aicodecompletionideaplugin.completion
+
+/** Turns raw model output into the text shown at the caret. Leading whitespace is always kept: it is meaningful. */
+object CompletionPostProcessor {
+    private const val MAX_LINES = 8
+    private const val TOKEN_LIMIT_REACHED = "length"
+    private val BRACKETS = mapOf(')' to '(', ']' to '[', '}' to '{')
+
+    /** End-of-text and fill-in-the-middle markers that models sometimes print as plain text. */
+    private val SENTINELS = listOf(
+        // codellama prints its end of text as one token with the space.
+        " <EOT>",
+        "<EOT>",
+        "<|endoftext|>",
+        "<|fim_prefix|>",
+        "<|fim_suffix|>",
+        "<|fim_middle|>",
+        "<|fim_pad|>",
+        "<|file_sep|>",
+        "<|file_separator|>",
+        "<fim_prefix>",
+        "<fim_suffix>",
+        "<fim_middle>",
+        "<file_sep>",
+        "<|im_end|>",
+    )
+
+    /** Whether generating more is pointless because nothing after this point would be shown. */
+    fun isEnough(text: CharSequence): Boolean =
+        text.count { it == '\n' } >= MAX_LINES || SENTINELS.any { text.contains(it) }
+
+    fun process(generation: Generation, context: CompletionContext): String? {
+        // The document only has line feeds, and inserting a carriage return into it fails.
+        val raw = generation.text.replace("\r\n", "\n").replace('\r', '\n')
+        val sentinel = SENTINELS.map { raw.indexOf(it) }.filter { it >= 0 }.minOrNull()
+        val text = if (sentinel == null) raw else raw.substring(0, sentinel)
+        val completion = if (context.singleLine) {
+            completeLine(text, context)
+        } else {
+            completeLines(text, context, cutByTokenLimit = sentinel == null && generation.doneReason == TOKEN_LIMIT_REACHED)
+        }
+        return completion.ifBlank { null }
+    }
+
+    /**
+     * Keeps the first line, without its end if the rest of the caret line starts with that end, like `;` of `alue();`
+     * in `int x = v|;` or `)` of `x > 0)` in `if (|) {`: the suggestion is inserted right before the rest, so that end
+     * would show up twice in a row.
+     *
+     * Fill-in-the-middle models usually stop before the rest of the line, so an end that closes a bracket opened
+     * earlier in the suggestion, like `)` in `getName()`, belongs to the suggestion and is kept. The whitespace
+     * at the end of what is kept separates it from the rest of the line, so it stays as far as the rest of the line
+     * doesn't start with its own, like the space of `b, ` before `c)` or of `1 + ` before a repeated `value;`.
+     */
+    private fun completeLine(text: String, context: CompletionContext): String {
+        val line = text.substringBefore('\n')
+        val trimmed = line.trimEnd(' ', '\t')
+        val rest = context.restOfLine.trim()
+        val pairs = closedPairs(context.prefix.substringAfterLast('\n'), trimmed, context.restOfLine)
+        val repeated = (minOf(trimmed.length, rest.length) downTo 1).firstOrNull { length ->
+            val start = trimmed.length - length
+            rest.startsWith(trimmed.substring(start)) &&
+                pairs.none { (closer, opener) -> closer >= start && opener < start }
+        }
+        val kept = if (repeated == null) line else trimmed.dropLast(repeated)
+        val spaces = minOf(kept.takeLastWhile(::isSpace).length, context.restOfLine.takeWhile(::isSpace).length)
+        return kept.dropLast(spaces)
+    }
+
+    /**
+     * Maps the index of every bracket in [line] that closes one opened earlier in [line] to the index of that opener.
+     * [lineBeforeCaret] is read first, so that a bracket closing one opened before the caret makes no pair, and so that
+     * a literal the caret is in is known. Brackets in double-quoted literals don't count. `<` counts only when a `>`
+     * closes it, as in `List<Int>`: on its own it is a comparison.
+     */
+    private fun closedPairs(lineBeforeCaret: String, line: String, restOfLine: String): Map<Int, Int> {
+        val text = lineBeforeCaret + line
+        val ignoredQuotes = mutableSetOf<Int>()
+        while (true) {
+            val (pairs, openQuote) = scanPairs(text, lineBeforeCaret.length, ignoredQuotes)
+            // A quote that nothing on the line closes, like the one in `'"'`, opens no literal.
+            if (openQuote == null || '"' in restOfLine) return pairs
+            ignoredQuotes += openQuote
+        }
+    }
+
+    /** The pairs of [closedPairs], and the start of a literal that is still open at the end of [text], if any. */
+    private fun scanPairs(text: String, offset: Int, ignoredQuotes: Set<Int>): Pair<Map<Int, Int>, Int?> {
+        val pairs = mutableMapOf<Int, Int>()
+        val opened = ArrayDeque<Int>()
+        fun innermost() = opened.lastOrNull()?.let { text[it] }
+        fun close(index: Int) {
+            val opener = opened.removeLast()
+            if (opener >= offset) pairs[index - offset] = opener - offset
+        }
+        var literalStart: Int? = null
+        var i = 0
+        while (i < text.length) {
+            val c = text[i]
+            when {
+                literalStart != null -> if (c == '\\') i++ else if (c == '"') literalStart = null
+                c == '"' && i !in ignoredQuotes -> literalStart = i
+                c in BRACKETS.values || c == '<' -> opened.addLast(i)
+                // Not the end of `->` or `=>`.
+                c == '>' -> if (innermost() == '<' && text[i - 1] != '-' && text[i - 1] != '=') close(i)
+                c in BRACKETS -> {
+                    while (innermost() == '<') opened.removeLast()
+                    if (innermost() == BRACKETS[c]) close(i)
+                }
+            }
+            i++
+        }
+        return pairs to literalStart
+    }
+
+    private fun isSpace(c: Char) = c == ' ' || c == '\t'
+
+    private fun completeLines(text: String, context: CompletionContext, cutByTokenLimit: Boolean): String {
+        var lines = text.split('\n')
+        if (cutByTokenLimit && lines.size > 1) lines = lines.dropLast(1)
+        // A line break at the end leaves a blank last line, which no line of the suffix would match.
+        lines = lines.take(MAX_LINES).dropLastWhile { it.isBlank() }
+        lines = lines.dropLast(suffixOverlap(lines, context))
+        return lines.joinToString("\n").trimEnd()
+    }
+
+    /**
+     * How many trailing [lines] repeat the code that already follows the caret, such as the closing brace of the
+     * enclosing block. Lines are compared with their indentation, so a brace that closes a block opened by the
+     * completion itself is not mistaken for the one in the suffix.
+     */
+    private fun suffixOverlap(lines: List<String>, context: CompletionContext): Int {
+        val caretLineStart = context.prefix.substringAfterLast('\n')
+        val written = lines.mapIndexed { i, line -> (if (i == 0) caretLineStart + line else line).trimEnd() }
+        val following = context.suffix.lines().drop(1).map { it.trimEnd() }.filter { it.isNotEmpty() }
+        return (minOf(written.size, following.size) downTo 1)
+            .firstOrNull { written.takeLast(it) == following.take(it) } ?: 0
+    }
+}
