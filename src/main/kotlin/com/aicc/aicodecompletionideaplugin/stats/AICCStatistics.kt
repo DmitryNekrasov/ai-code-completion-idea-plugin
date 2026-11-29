@@ -9,7 +9,7 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 
 @Service(Service.Level.APP)
-class AICCStatistics(private val onCacheCountersChanged: () -> Unit) {
+class AICCStatistics internal constructor(private val onCacheCountersChanged: () -> Unit) {
     constructor() : this({ AICCStatusListener.publish() })
 
     private val completed = AtomicInteger()
