@@ -109,6 +109,17 @@ class CompletionContextTest {
     }
 
     @Test
+    fun `prefix of code full of punctuation starts at a line near a 1 KB anchor`() {
+        val text = "        assertEquals(\"a + b\", process(\" a + b\", CompletionContext(\"x(\", \")\\n\")))\n".repeat(200)
+        val starts = (9000..12000).map { prefixStart(it, text) }
+
+        assertTrue(starts.all { text[it - 1] == '\n' })
+        // At most 2 starts for each of the 4 anchors that the carets pass: the line of the anchor while the prefix from
+        // there fits, then the line of the next anchor.
+        assertTrue(starts.distinct().size <= 8, "${starts.distinct().size} different starts")
+    }
+
+    @Test
     fun `prefix of dense text never shrinks to a few characters`() {
         // Prose in one long line, so no line start is near any cut.
         val text = korean.replace('\n', ' ').repeat(40)

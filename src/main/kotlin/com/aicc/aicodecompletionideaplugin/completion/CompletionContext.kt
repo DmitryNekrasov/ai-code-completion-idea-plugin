@@ -37,14 +37,18 @@ data class CompletionContext(val prefix: String, val suffix: String) {
         }
 
         /**
-         * The start of the line with the anchor at a multiple of [PREFIX_STEP] from about [PREFIX_LENGTH] before the
-         * caret, or the anchor itself, when the prefix from there is within [PREFIX_TOKENS].
+         * The start of the line with the first anchor from which the prefix is within [PREFIX_TOKENS]. The anchors are
+         * the multiples of [PREFIX_STEP] from about [PREFIX_LENGTH] before the caret to [PREFIX_STEP] before it, so
+         * that the prefix never shrinks to a few characters. Text that is too dense for all of them gets
+         * [densePrefixStart].
          */
         private fun prefixStart(text: CharSequence, caretOffset: Int): Int {
-            val anchor = (caretOffset - PREFIX_LENGTH).coerceAtLeast(0) / PREFIX_STEP * PREFIX_STEP
-            val lineStart = lineStartNear(text, anchor)
-            if (fitsInto(PREFIX_TOKENS, text, lineStart, caretOffset)) return lineStart
-            if (lineStart < anchor && fitsInto(PREFIX_TOKENS, text, anchor, caretOffset)) return anchor
+            var anchor = (caretOffset - PREFIX_LENGTH).coerceAtLeast(0) / PREFIX_STEP * PREFIX_STEP
+            do {
+                val lineStart = lineStartNear(text, anchor)
+                if (fitsInto(PREFIX_TOKENS, text, lineStart, caretOffset)) return lineStart
+                anchor += PREFIX_STEP
+            } while (anchor + PREFIX_STEP <= caretOffset)
             return densePrefixStart(text, caretOffset)
         }
 
