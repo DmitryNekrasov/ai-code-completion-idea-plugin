@@ -28,7 +28,10 @@ import java.net.http.HttpTimeoutException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutionException
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
 import kotlin.time.toJavaDuration
 
 private val LOG = logger<OllamaClient>()
@@ -52,8 +55,11 @@ class OllamaClient internal constructor(
         .connectTimeout(CONNECT_TIMEOUT.toJavaDuration())
         .build()
 
-    /** Only successful lookups are cached, so a server that was down at the first request is asked again. */
-    private val modelStops = ConcurrentHashMap<ModelEndpoint, List<String>>()
+    /**
+     * Only successful lookups are cached, and only for a while, so a server that was down at the first request, or a
+     * model that was pulled again, is asked again.
+     */
+    private val modelStops = ConcurrentHashMap<ModelEndpoint, Pair<List<String>, TimeMark>>()
 
     override suspend fun generate(
         endpoint: ModelEndpoint,
@@ -114,7 +120,7 @@ class OllamaClient internal constructor(
      * fails the same way, such as for the connect timeout of a host that doesn't answer.
      */
     private suspend fun modelStops(endpoint: ModelEndpoint): List<String> {
-        modelStops[endpoint]?.let { return it }
+        modelStops[endpoint]?.takeIf { (_, fetched) -> fetched.elapsedNow() < STOPS_FOR }?.let { return it.first }
         val stops = try {
             interruptible {
                 val request = post(endpoint, "/api/show", OllamaProtocol.showRequest(endpoint.model))
@@ -126,7 +132,7 @@ class OllamaClient internal constructor(
             LOG.debug("Could not read the parameters of ${endpoint.model}", e)
             null
         }
-        return stops?.also { modelStops[endpoint] = it }.orEmpty()
+        return stops?.also { modelStops[endpoint] = it to TimeSource.Monotonic.markNow() }.orEmpty()
     }
 
     private fun post(endpoint: ModelEndpoint, path: String, body: String): HttpRequest =
@@ -167,6 +173,7 @@ class OllamaClient internal constructor(
     private companion object {
         /** A refused connection fails at once, so this only bounds a host that doesn't answer, like a remote one. */
         val CONNECT_TIMEOUT = 5.seconds
+        val STOPS_FOR = 1.minutes
     }
 }
 
