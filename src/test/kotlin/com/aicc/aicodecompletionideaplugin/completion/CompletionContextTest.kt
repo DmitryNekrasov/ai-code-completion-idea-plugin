@@ -105,7 +105,18 @@ class CompletionContextTest {
         val starts = (9000..12000).map { prefixStart(it, denseText) }
 
         assertEquals(starts.sorted(), starts)
-        assertTrue(starts.distinct().size <= 8, "${starts.distinct().size} different starts")
+        assertTrue(starts.distinct().size <= 3000 / 256 + 2, "${starts.distinct().size} different starts")
+    }
+
+    @Test
+    fun `prefix of dense text never shrinks to a few characters`() {
+        // Prose in one long line, so no line start is near any cut.
+        val text = korean.replace('\n', ' ').repeat(40)
+
+        for (caretOffset in 1000..text.length) {
+            val prefix = contextAt(text, caretOffset).prefix
+            assertTrue(prefix.length >= 400, "prefix of ${prefix.length} characters at $caretOffset")
+        }
     }
 
     @Test

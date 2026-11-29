@@ -10,14 +10,13 @@ data class CompletionContext(val prefix: String, val suffix: String) {
     companion object {
         private const val PREFIX_LENGTH = 4096
         private const val PREFIX_STEP = 1024
+        private const val DENSE_PREFIX_STEP = 256
         private const val SUFFIX_LENGTH = 600
 
         /**
          * Ollama's default context is 4096 tokens. When the prompt and the generated tokens don't fit, Ollama cuts the
          * prompt from its start, so its prompt cache misses on every keystroke. Ordinary code reaches the character
-         * limits above first, and these budgets cut dense text, such as a table of numbers or prose outside ASCII. The
-         * last [PREFIX_STEP] characters before the caret are never cut, even when they take up to 3072 tokens, because
-         * then the start would move on every keystroke. With the suffix and the generated tokens they still fit.
+         * limits above first, and these budgets cut dense text, such as a table of numbers or prose outside ASCII.
          */
         private const val PREFIX_TOKENS = 2048
         private const val SUFFIX_TOKENS = 256
@@ -27,8 +26,8 @@ data class CompletionContext(val prefix: String, val suffix: String) {
          * caret. Only the text near the caret is read, so this is cheap even for a huge single-line file.
          *
          * The prefix starts at the beginning of a line and that start moves only in [PREFIX_STEP] steps as the caret
-         * advances, so consecutive requests share their beginning and Ollama reuses the evaluated prompt instead of
-         * evaluating all of it again on every keystroke.
+         * advances, or in [DENSE_PREFIX_STEP] steps in dense text, so consecutive requests share their beginning and
+         * Ollama reuses the evaluated prompt instead of evaluating all of it again on every keystroke.
          */
         fun around(text: CharSequence, caretOffset: Int): CompletionContext? {
             val prefix = text.substring(text.wholeCharAt(prefixStart(text, caretOffset)), caretOffset)
@@ -38,19 +37,35 @@ data class CompletionContext(val prefix: String, val suffix: String) {
         }
 
         /**
-         * The first of the possible starts that keeps the prefix within [PREFIX_TOKENS], or the last one when none
-         * does. The possible starts are the anchors every [PREFIX_STEP] characters from about [PREFIX_LENGTH] before
-         * the caret, each preceded by the start of its line.
+         * The start of the line with the anchor at a multiple of [PREFIX_STEP] from about [PREFIX_LENGTH] before the
+         * caret, or the anchor itself, when the prefix from there is within [PREFIX_TOKENS].
          */
         private fun prefixStart(text: CharSequence, caretOffset: Int): Int {
-            var anchor = (caretOffset - PREFIX_LENGTH).coerceAtLeast(0) / PREFIX_STEP * PREFIX_STEP
-            while (true) {
-                val lineStart = lineStartNear(text, anchor)
-                if (fitsInto(PREFIX_TOKENS, text, lineStart, caretOffset)) return lineStart
-                if (anchor + PREFIX_STEP > caretOffset) return anchor
-                if (lineStart < anchor && fitsInto(PREFIX_TOKENS, text, anchor, caretOffset)) return anchor
-                anchor += PREFIX_STEP
+            val anchor = (caretOffset - PREFIX_LENGTH).coerceAtLeast(0) / PREFIX_STEP * PREFIX_STEP
+            val lineStart = lineStartNear(text, anchor)
+            if (fitsInto(PREFIX_TOKENS, text, lineStart, caretOffset)) return lineStart
+            if (lineStart < anchor && fitsInto(PREFIX_TOKENS, text, anchor, caretOffset)) return anchor
+            return densePrefixStart(text, caretOffset)
+        }
+
+        /**
+         * As much text as [PREFIX_TOKENS] allows, cut at the first line start after a multiple of [DENSE_PREFIX_STEP],
+         * or at that multiple.
+         */
+        private fun densePrefixStart(text: CharSequence, caretOffset: Int): Int {
+            var start = caretOffset
+            var quarters = 0
+            while (start > 0) {
+                quarters += quarterTokens(text[start - 1])
+                if (quarters > PREFIX_TOKENS * 4) break
+                start--
             }
+            // A character takes at most 3 tokens, so more than 600 characters fit and the cut is well before the caret.
+            val step = (start + DENSE_PREFIX_STEP - 1) / DENSE_PREFIX_STEP * DENSE_PREFIX_STEP
+            for (i in step until step + DENSE_PREFIX_STEP) {
+                if (text[i] == '\n') return i + 1
+            }
+            return step
         }
 
         /**
@@ -100,11 +115,14 @@ private fun CharSequence.wholeCharAt(index: Int): Int {
 
 /**
  * A cautious guess of how many tokens a llama-style tokenizer makes of [c], in quarters of a token. About four letters
- * make a token, while every digit, punctuation mark and line break can be a token of its own, and a character outside
- * ASCII can take up to three byte tokens.
+ * make a token, while every digit, punctuation mark and line break can be a token of its own. A character outside
+ * ASCII takes at most a token per byte of its UTF-8 encoding, which is what the tokenizer falls back to when it has no
+ * token for the character.
  */
-private fun quarterTokens(c: Char): Int = when (c) {
-    in 'a'..'z', in 'A'..'Z', '_', ' ', '\t' -> 1
-    in '\u0000'..'\u007F' -> 4
+private fun quarterTokens(c: Char): Int = when {
+    c in 'a'..'z' || c in 'A'..'Z' || c == '_' || c == ' ' || c == '\t' -> 1
+    c < '\u0080' -> 4
+    // Two bytes, or one half of the four bytes of a surrogate pair.
+    c < '\u0800' || c.isSurrogate() -> 8
     else -> 12
 }
