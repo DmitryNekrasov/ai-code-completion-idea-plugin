@@ -4,8 +4,10 @@ import com.aicc.aicodecompletionideaplugin.stats.AICCStatistics
 import com.aicc.aicodecompletionideaplugin.status.AICCServerStatus
 import com.aicc.aicodecompletionideaplugin.status.ServerStatus
 import kotlinx.coroutines.runBlocking
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 
 class CompletionEngineTest {
@@ -99,6 +101,28 @@ class CompletionEngineTest {
 
         assertEquals(ServerStatus.ModelNotFound("codellama:7b-code"), serverStatus.status)
         assertEquals(0, statistics.completedRequests)
+    }
+
+    @Test
+    fun `answer for the server set before the settings changed does not change the status`() {
+        val previous = endpoint
+        backend.reply = {
+            endpoint = endpoint.copy(serverUrl = "http://localhost:11435")
+            throw BackendException(ServerStatus.Unreachable(previous.serverUrl))
+        }
+
+        assertNull(complete())
+
+        assertEquals(ServerStatus.Unknown, serverStatus.status)
+    }
+
+    @Test
+    fun `cancelled request is no cache miss`() {
+        backend.reply = { throw CancellationException("the user typed on") }
+
+        assertFailsWith<CancellationException> { complete() }
+
+        assertEquals(0, statistics.cacheMisses)
     }
 
     @Test

@@ -42,22 +42,29 @@ class CompletionEngine internal constructor(
         cache.clear()
     }
 
+    /** A cancelled request counts as no cache miss: it leaves this function with an exception before the counting. */
     private suspend fun generate(
         endpoint: ModelEndpoint,
         context: CompletionContext,
         statistics: AICCStatistics,
     ): String? {
-        statistics.onCacheMiss()
         val start = TimeSource.Monotonic.markNow()
         val generation = try {
             backend().generate(endpoint, context, CompletionPostProcessor::isEnough)
         } catch (e: BackendException) {
-            serverStatus().update(e.failure)
+            statistics.onCacheMiss()
+            report(e.failure, endpoint)
             return null
         }
+        statistics.onCacheMiss()
         statistics.onRequestCompleted(start.elapsedNow())
-        serverStatus().update(ServerStatus.Ok)
+        report(ServerStatus.Ok, endpoint)
         return CompletionPostProcessor.process(generation, context)
+    }
+
+    /** The answer to a request sent before the settings changed says nothing about the server that is set now. */
+    private fun report(status: ServerStatus, requested: ModelEndpoint) {
+        if (requested == endpoint()) serverStatus().update(status)
     }
 
     companion object {
