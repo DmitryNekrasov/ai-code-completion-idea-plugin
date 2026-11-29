@@ -35,7 +35,7 @@ class OllamaClientTest {
     private val clients = mutableListOf<OllamaClient>()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val endpoint = ModelEndpoint(server.url, "codellama:7b-code")
-    private val context = CompletionContext(prefix = "fun sum(a: Int, b: Int) = ", suffix = "\n")
+    private val context = CompletionContext(prefix = "fun sum(a: Int, b: Int) =", suffix = "\n")
 
     private fun client(responseTimeout: Duration = 5.seconds, generationTimeout: Duration = 30.seconds) =
         OllamaClient(scope, responseTimeout, generationTimeout).also { clients += it }
@@ -64,6 +64,30 @@ class OllamaClientTest {
         val stops = request.getValue("options").jsonObject.getValue("stop").jsonArray.map { it.jsonPrimitive.content }
         assertEquals(listOf(" <EOT>", "<|endoftext|>", "<EOT>", "\n\n"), stops)
         assertEquals(listOf("""{"model":"codellama:7b-code"}"""), server.bodiesOf("/api/show"))
+    }
+
+    @Test
+    fun `asks codellama for the suffix first`() = runBlocking {
+        server.handle("/api/show") { it.respond(200, CODE_LLAMA) }
+        server.handle("/api/generate") { it.streamLines(chunk(" a + b", done = true, doneReason = "stop")) }
+
+        assertEquals(Generation(" a + b", "stop"), client().generate())
+
+        val request = Json.parseToJsonElement(server.bodiesOf("/api/generate").single()).jsonObject
+        assertEquals("<PRE> <SUF>\n <MID> fun sum(a: Int, b: Int) =", request.getValue("prompt").jsonPrimitive.content)
+        assertEquals("true", request.getValue("raw").jsonPrimitive.content)
+    }
+
+    @Test
+    fun `leaves the whitespace before the caret out of the codellama prompt and out of the completion`() = runBlocking {
+        server.handle("/api/show") { it.respond(200, CODE_LLAMA) }
+        server.handle("/api/generate") { it.streamLines(chunk(" a + b", done = true, doneReason = "stop")) }
+        val afterSpace = CompletionContext(prefix = "fun sum(a: Int, b: Int) = ", suffix = "\n")
+
+        assertEquals(Generation("a + b", "stop"), client().generate(endpoint, afterSpace) { false })
+
+        val request = Json.parseToJsonElement(server.bodiesOf("/api/generate").single()).jsonObject
+        assertEquals("<PRE> <SUF>\n <MID> fun sum(a: Int, b: Int) =", request.getValue("prompt").jsonPrimitive.content)
     }
 
     @Test
@@ -333,5 +357,9 @@ class OllamaClientTest {
         }.failure
 
         assertEquals(ServerStatus.Unreachable(url), failure)
+    }
+
+    private companion object {
+        const val CODE_LLAMA = """{"template": "<PRE> {{ .Prompt }} <SUF>{{ .Suffix }} <MID>"}"""
     }
 }
