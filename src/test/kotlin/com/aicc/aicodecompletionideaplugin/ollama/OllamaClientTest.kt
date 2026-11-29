@@ -165,6 +165,13 @@ class OllamaClientTest {
     }
 
     @Test
+    fun `reports a 404 of another server behind the URL by its message`() = runBlocking {
+        server.handle("/api/generate") { it.respond(404, """{"error":"route not found"}""") }
+
+        assertEquals(ServerStatus.Error("route not found"), failureOf())
+    }
+
+    @Test
     fun `reports a model without fill-in-the-middle support`() = runBlocking {
         server.handle("/api/generate") {
             it.respond(400, """{"error":"registry.ollama.ai/library/llama3:latest does not support insert"}""")

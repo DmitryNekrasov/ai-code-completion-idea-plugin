@@ -143,7 +143,9 @@ class OllamaClient internal constructor(
     private fun failureOf(statusCode: Int, body: String, endpoint: ModelEndpoint): ServerStatus.Failure {
         val error = OllamaProtocol.parseError(body)
         return when {
-            statusCode == HTTP_NOT_FOUND && error != null -> ServerStatus.ModelNotFound(endpoint.model)
+            // Like `model 'codellama:7b-code' not found`; another server behind the URL can answer 404 as well.
+            statusCode == HTTP_NOT_FOUND && error.orEmpty().startsWith("model ") && "not found" in error.orEmpty() ->
+                ServerStatus.ModelNotFound(endpoint.model)
             statusCode == HTTP_BAD_REQUEST && error.orEmpty().contains("does not support insert") ->
                 ServerStatus.ModelLacksFim(endpoint.model)
             error != null -> ServerStatus.Error(error)
